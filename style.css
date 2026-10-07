@@ -149,7 +149,7 @@ select { font:13px var(--sans); padding:4px 28px 4px 10px; appearance:none; back
 .evlist li > * { min-width:0; overflow-wrap:anywhere; }
 .empty { color:var(--ink3); font-size:13px; padding:10px 0; }
 
-.tip { position:fixed; z-index:20; pointer-events:none; background:#111A24; color:#fff; font-size:12px; padding:5px 8px; border-radius:var(--r); max-width:260px; line-height:1.4; border:1px solid #000; }
+.tip { position:fixed; z-index:50; pointer-events:none; background:#111A24; color:#fff; font-size:12px; padding:5px 8px; border-radius:var(--r); max-width:260px; line-height:1.4; border:1px solid #000; }
 
 /* 측정 값 — 침상 모니터 */
 .heat td.pick { cursor:pointer; }
@@ -412,3 +412,104 @@ body.has-rail main, body.has-rail .foot { padding-right:140px; }
 
 .wst { display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; }
 .wst .pill { font-size:11px; }
+
+/* hidden 속성은 늘 숨김(.rail 등 display를 준 요소도) */
+[hidden] { display:none !important; }
+
+/* 휴대폰 — 표는 카드로, 누르는 곳은 크게, 입력 글씨 16px(아이폰 확대 방지) */
+#sigOv { touch-action:pan-y; }
+@media (max-width:760px) {
+  html, body { -webkit-text-size-adjust:100%; }
+  body { overscroll-behavior-y:contain; }   /* 끝에서 당겨도 새로고침(=로그인 풀림)이 되지 않게 */
+  .block { scroll-margin-top:60px; }
+  .top { min-height:52px; gap:8px; }
+  .top .brand img.mark { width:23px; height:auto; }
+  .name { font-size:15px; }
+  .actions { gap:6px; }
+  .stamp { font-size:11px; }
+  .btn { min-height:40px; padding:8px 14px; }
+  .top .btn { min-height:36px; padding:6px 12px; }
+  select, .ctl-form input { font-size:16px; min-height:40px; }
+  .toggle { min-height:40px; font-size:13px; }
+  .toggle input { width:20px; height:20px; }
+  .block-head h2 { font-size:16px; }
+  .sub-h { flex-wrap:wrap; word-break:keep-all; row-gap:4px; }
+  .sub-h .muted, .sub-h .legend { flex-basis:100%; margin-left:0; }
+  .sub-h select { flex:1 1 100%; margin-left:0; }
+  .pickers, .pickers select { flex:1 1 auto; }
+  .block-head .pickers select { width:100%; }
+
+  /* 대상자 진행 — 한 사람 한 칸 */
+  #progress.scroll { max-height:min(56vh,380px); -webkit-overflow-scrolling:touch; }
+  table.ptab, table.ptab tbody { display:block; }
+  table.ptab thead { display:none; }
+  table.ptab tr { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:10px 12px; border-bottom:1px solid var(--line2); }
+  table.ptab tbody tr:last-child { border-bottom:0; }
+  table.ptab td { display:block; padding:0; border:0; white-space:normal; }
+  table.ptab td:nth-child(1) { display:none; }
+  table.ptab td:nth-child(2) { grid-column:1; font-size:15px; font-weight:600; }
+  table.ptab td:nth-child(3) { grid-column:2; text-align:right; }
+  table.ptab td:nth-child(4), table.ptab td:nth-child(5) { font-size:12.5px; color:var(--ink2); }
+  table.ptab td:nth-child(4)::before { content:'시작 '; color:var(--ink3); }
+  table.ptab td:nth-child(5)::before { content:'종료 '; color:var(--ink3); }
+  table.ptab td:nth-child(5) { text-align:right; }
+  table.ptab td:nth-child(6) { grid-column:1; align-self:center; }
+  table.ptab td:nth-child(7) { grid-column:2; text-align:right; }
+  table.ptab tr.sel td, table.ptab tbody tr:hover td { background:transparent; }
+  table.ptab tr.sel { background:var(--accent-soft); box-shadow:inset 3px 0 0 var(--accent); }
+  table.ptab td:first-child { box-shadow:none; }
+
+  /* 연결 상태 — 항목을 위아래로 */
+  #phones.tw { overflow:visible; }
+  #phones table.list, #phones table.list tbody, #phones table.list tr { display:block; }
+  #phones table.list thead { display:none; }
+  #phones table.list tr { padding:10px 12px; box-shadow:inset 3px 0 0 var(--accent); }
+  #phones table.list tr.sel td { background:transparent; }
+  #phones table.list td { display:block; position:relative; padding:7px 0 7px 72px; border:0; border-top:1px solid var(--line2); white-space:normal; box-shadow:none; min-height:20px; }
+  #phones table.list td:nth-child(1), #phones table.list td:nth-child(2) { display:inline-block; border-top:0; padding:0 10px 8px 0; vertical-align:middle; }
+  #phones table.list td:nth-child(2) { font-weight:600; font-size:15px; }
+  #phones table.list td:nth-child(n+3)::before { position:absolute; left:0; top:7px; color:var(--ink3); font-size:12px; }
+  #phones table.list td:nth-child(3)::before { content:'워치'; }
+  #phones table.list td:nth-child(4)::before { content:'스마트폰'; }
+  #phones table.list td:nth-child(5)::before { content:'드라이브'; }
+  #phones table.list td:nth-child(6)::before { content:'전체 행'; }
+  #phones table.list td:nth-child(6) { text-align:left; }
+  #phones table.list td:nth-child(7)::before { content:'24시간'; top:4px; }
+  #phones table.list td:nth-child(7) { padding-bottom:2px; }
+  #phones table.list td .strip { min-width:0; }
+  #phones .wst .pill { white-space:normal; }
+
+  /* 수집 상태 — 24칸이 한 화면에(숫자는 눌러서 · 3시간마다 눈금) */
+  .heat table { width:100%; table-layout:fixed; }
+  .heat th.tr { width:46px; padding:0 4px; font-size:11px; white-space:nowrap; }
+  .heat th.tr .dn { display:block; margin-left:0; font-size:10px; }
+  .heat tr:first-child th.tr { font-size:0; }
+  .heat td { width:auto; height:30px; font-size:0; }
+  .heat th { font-size:9.5px; padding:2px 0; overflow:visible; }
+  .heat tr:first-child th:not(.tr):not(:nth-child(3n+2)) { color:transparent; }
+
+  /* 측정 값 — 단추 크게 */
+  .mon-top { padding:8px 10px 4px; }
+  .mon-top .btn.ghost, .sig-ctl .btn.ghost, .btn.sm { min-height:36px; min-width:40px; padding:6px 10px; font-size:13px; }
+  .mon-top .ovspan { margin-left:0; flex-wrap:wrap; }
+  .mon-range { height:28px; }
+  .win-stat { gap:4px 14px; }
+
+  /* 로그 — 코드 칸 숨김 */
+  table.log th:last-child { display:none; }
+  table.log td, table.log th { padding:7px 6px; }
+  .logbox { max-height:60vh; }
+
+  /* MONITOR — 아래 막대 · 점과 글이 겹치지 않게 · 손가락 크기 */
+  body.has-rail main, body.has-rail .foot { padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
+  .rail { height:calc(60px + env(safe-area-inset-bottom)); padding:6px 6px calc(6px + env(safe-area-inset-bottom)); gap:6px; overflow-x:auto; overflow-y:hidden; }
+  .rail-b { flex:1 1 0; min-width:96px; flex-direction:row; align-items:center; justify-content:center; gap:5px; min-height:46px; padding:0 4px; box-sizing:border-box; }
+  .rail-b .dot { position:static; order:-1; flex:none; margin:0; }
+  .rail-b span { display:none; }
+  .rail-b b { font-size:12.5px; }
+  .drawers { top:0; bottom:calc(60px + env(safe-area-inset-bottom)); z-index:41; }
+  .drawer { border-left:0; box-shadow:none; padding:10px 12px 20px; }
+  .dw-h { position:sticky; top:-10px; background:var(--surface); margin:-10px -12px 0; padding:10px 12px; z-index:2; border-bottom:1px solid var(--line2); }
+  .dw-x { min-width:44px; min-height:44px; display:grid; place-items:center; font-size:20px; padding:0; }
+  .pbtns .btn { min-height:40px; font-size:13px; }
+}

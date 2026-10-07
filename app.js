@@ -31,39 +31,61 @@ const state = { token: null, tokenExp: 0, tokenClient: null, phones: [], subject
 
 /* ---------------- 구글 로그인 · 드라이브 ---------------- */
 
-function initAuth() {
-  if (!window.google || !google.accounts || !google.accounts.oauth2) { setTimeout(initAuth, 200); return; }
-  state.tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: CFG.clientId,
-    scope: SCOPE,
-    callback: (resp) => {
-      if (resp.error) { banner(`로그인 실패 — ${esc(resp.error)}`, 'bad'); return; }
-      state.token = resp.access_token;
-      state.tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
-      signedIn();
-    },
-  });
+function initAuth(tries = 0) {
+  if (!window.google || !google.accounts || !google.accounts.oauth2) {
+    if (tries > 100) { banner('구글 로그인 모듈을 불러오지 못했습니다 — 망(accounts.google.com)을 확인한 뒤 새로고침하세요.', 'bad'); return; }
+    setTimeout(() => initAuth(tries + 1), 200); return;
+  }
+  state.tokenClient = google.accounts.oauth2.initTokenClient({ client_id: CFG.clientId, scope: SCOPE, callback: onToken, error_callback: onTokenError });
 }
-
+// 토큰은 1시간짜리 — 갱신 요청은 한 번에 하나만 띄우고(여러 읽기가 동시에 만료를 보면 한 창을 함께 기다림), 20초 안에 답이 없으면 실패로
+function onToken(resp) {
+  const w = state.tokenWait; state.tokenWait = null; clearTimeout(state.tokenT);
+  if (resp.error) { if (w) w.reject(new Error(resp.error)); else banner(`로그인 실패 — ${esc(resp.error)}`, 'bad'); return; }
+  state.token = resp.access_token;
+  state.tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
+  saveToken();
+  if (w) w.resolve(); else { banner('', ''); signedIn(); }
+}
+// 토큰만 이 탭에 기억한다(sessionStorage — 탭을 닫으면 사라지고 다른 탭과 나누지 않음). 읽은 자료는 여전히 메모리에만
+const TOKEN_KEY = 'avs_token';
+function saveToken() { try { sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ t: state.token, e: state.tokenExp })); } catch (e) { /* 저장 안 되는 브라우저 */ } }
+function forgetToken() { try { sessionStorage.removeItem(TOKEN_KEY); } catch (e) { /* 저장 안 되는 브라우저 */ } }
+function restoreToken() {
+  try { const v = JSON.parse(sessionStorage.getItem(TOKEN_KEY) || 'null'); if (v && v.t && v.e > Date.now() + 60e3) { state.token = v.t; state.tokenExp = v.e; return true; } } catch (e) { /* 깨진 값 */ }
+  forgetToken(); return false;
+}
+function onTokenError(err) {
+  const w = state.tokenWait; state.tokenWait = null; clearTimeout(state.tokenT);
+  const m = (err && err.type) || 'popup';
+  if (w) w.reject(new Error(m)); else if (m !== 'popup_closed') banner(`로그인 창을 열지 못했습니다(${esc(m)}) — 팝업 차단을 풀고 다시 누르세요.`, 'bad');
+}
 function requestToken(prompt) {
-  return new Promise((resolve, reject) => {
-    const prev = state.tokenClient.callback;
-    state.tokenClient.callback = (resp) => {
-      state.tokenClient.callback = prev;
-      if (resp.error) { reject(new Error(resp.error)); return; }
-      state.token = resp.access_token;
-      state.tokenExp = Date.now() + (Number(resp.expires_in || 3600) - 60) * 1000;
-      resolve();
-    };
-    state.tokenClient.requestAccessToken({ prompt });
-  });
+  if (state.tokenWait) return state.tokenWait.p;
+  if (!state.tokenClient) return Promise.reject(new Error('no_client'));
+  const w = {}; w.p = new Promise((res, rej) => { w.resolve = res; w.reject = rej; }); w.p.catch(() => {});
+  state.tokenWait = w;
+  state.tokenT = setTimeout(() => { if (state.tokenWait === w) { state.tokenWait = null; w.reject(new Error('timeout')); } }, 20e3);
+  try { state.tokenClient.requestAccessToken({ prompt }); } catch (e) { state.tokenWait = null; clearTimeout(state.tokenT); w.reject(e); }
+  return w.p;
+}
+// 만료된 토큰을 조용히 새로 받는다. 안 되면(팝업 차단 · 구글 세션 끊김) 읽기를 멈추고 «다시 로그인» 띠를 띄운다
+async function ensureToken() {
+  if (Date.now() <= state.tokenExp) return;
+  try { await requestToken(''); } catch (e) { needLogin(); throw new Error('LOGIN'); }
+}
+function needLogin() {
+  state.token = null; state.tokenExp = 0; forgetToken();
+  clearInterval(state.timer); clearTimeout(ctl.fast); clearTimeout(ctl.timer);
+  banner('드라이브 로그인이 만료되었습니다(토큰은 1시간) — <button type="button" class="btn sm" id="btnRelogin">다시 로그인</button> · 화면의 숫자는 마지막으로 읽은 것입니다.', 'bad');
+  const b = $('btnRelogin'); if (b) b.onclick = () => { if (state.tokenClient) state.tokenClient.requestAccessToken({ prompt: '' }); };
 }
 
 async function api(path, params = {}, asText = false, retried = false) {
-  if (Date.now() > state.tokenExp) await requestToken('');
+  await ensureToken();
   const qs = new URLSearchParams(params).toString();
   const res = await fetch(DRIVE + path + (qs ? '?' + qs : ''), { headers: { Authorization: 'Bearer ' + state.token } });
-  if (res.status === 401 && !retried) { await requestToken(''); return api(path, params, asText, true); }
+  if (res.status === 401 && !retried) { state.tokenExp = 0; await ensureToken(); return api(path, params, asText, true); }
   if (!res.ok) throw new Error(`드라이브 ${res.status} — ${path}`);
   return asText ? res.text() : res.json();
 }
@@ -89,7 +111,7 @@ async function cachedText(f) {
 }
 // 시간 파일의 첫 줄(헤더)만 — 앞 4KB만 받아 폰 번호·앱 버전·워치 번호를 읽는다
 async function fileHead(id) {
-  if (Date.now() > state.tokenExp) await requestToken('');
+  await ensureToken();
   const res = await fetch(DRIVE + `files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + state.token, Range: 'bytes=0-4095' } });
   if (!res.ok) return null;
   try { return JSON.parse((await res.text()).split('\n')[0]); } catch (e) { return null; }
@@ -163,6 +185,7 @@ async function loadDrive() {
   state.phoneDirs.forEach(pickFolder);
   const phones = (await pool([...state.phoneDirs.entries()].filter(([, d]) => d.files['status.json']), 6, async ([pid, d]) => ({ ...JSON.parse(await cachedText(d.files['status.json'])), _dir: pid }))).filter(Boolean);
   await pool([...state.phoneDirs.values()].filter((d) => d.files['command_ack.json']), 6, async (d) => { d.ack = JSON.parse(await cachedText(d.files['command_ack.json'])); });
+  await pool([...state.phoneDirs.values()].filter((d) => d.files['command.json']), 6, async (d) => { try { d.cmd = JSON.parse(await cachedText(d.files['command.json'])); } catch (e) { d.cmd = null; } });
   const subjects = (await pool(subjectFiles.filter((f) => subjIds.has((f.parents || [])[0])), 6, async (f) => ({ info: JSON.parse(await cachedText(f)), folderId: (f.parents || [])[0] }))).filter(Boolean);
   return { phones, subjects };
 }
@@ -183,6 +206,8 @@ async function loadDay(dateFolder) {
 }
 
 async function refresh() {
+  if (state.busy) { state.again = true; return; }   // 5분 타이머·빠른 읽기·새로고침이 겹치면 끝난 뒤 한 번 더
+  state.busy = true;
   try {
     $('btnRefresh').disabled = true;
     const data = DEMO ? demo.all() : await loadDrive();
@@ -200,9 +225,11 @@ async function refresh() {
     if (state.sel && state.subjects.find((s) => s.info.subject_id === state.sel)) await selectSubject(state.sel, true); else showPick();
     $('stamp').textContent = `읽음 ${kstHM(state.loadedAt)}`;
   } catch (e) {
-    banner(e.message === 'NO_ROOT' ? `드라이브에서 <code>${esc(CFG.rootFolderName)}</code> 폴더를 찾지 못했습니다. 연구실 계정(gachondac)으로 로그인했는지 확인하세요.` : `읽기 실패 — ${esc(e.message)}`, 'bad');
+    if (e.message !== 'LOGIN') banner(e.message === 'NO_ROOT' ? `드라이브에서 <code>${esc(CFG.rootFolderName)}</code> 폴더를 찾지 못했습니다. 연구실 계정(gachondac)으로 로그인했는지 확인하세요.` : `읽기 실패 — ${esc(e.message)}`, 'bad');
   } finally {
     $('btnRefresh').disabled = false;
+    state.busy = false;
+    if (state.again) { state.again = false; if (state.token) quickRefresh(); }
   }
 }
 
@@ -327,9 +354,13 @@ async function selectSubject(id, keep) {
   document.querySelectorAll('#phones tr[data-subject], #progress tr[data-subject]').forEach((c) => c.classList.toggle('sel', c.dataset.subject === id));
   const subject = state.subjects.find((s) => s.info.subject_id === id);
   if (!subject) return;
-  $('fill').innerHTML = '<div class="empty">날짜 폴더를 읽는 중…</div>';
-  state.dates = await loadDates(subject);
-  const days = await pool(state.dates, 4, async (d) => ({ date: d.name, ...(await loadDay(d)) }));
+  const seq = (state.selSeq = (state.selSeq || 0) + 1);
+  if (changed) $('fill').innerHTML = '<div class="empty">날짜 폴더를 읽는 중…</div>';
+  const dates = await loadDates(subject);
+  if (seq !== state.selSeq) return;
+  const days = await pool(dates, 4, async (d) => ({ date: d.name, ...(await loadDay(d)) }));
+  if (seq !== state.selSeq) return;
+  state.dates = dates;
   state.days = days.filter(Boolean).sort((a, b) => a.date.localeCompare(b.date));
   state.manifest = state.days.flatMap((d) => d.manifest.map((r) => ({ ...r, date: d.date })));
   state.events = state.days.flatMap((d) => d.events);
@@ -414,7 +445,13 @@ const EV = {
   warn: ['relay_restart', 'relay_timeout', 'space_low', 'watch_switch', 'drive_name_conflict', 'many_roots', 'subject_conflict', 'watch_lost'],
   ok: ['subject_start', 'subject_end', 'google_ok', 'drive_ok', 'watch_back'],
 };
-const evClass = (code) => (EV.bad.includes(code) ? 'bad' : EV.warn.includes(code) ? 'warn' : EV.ok.includes(code) ? 'ok' : 'info');
+// 워치 상태·연결 줄은 글로 가른다(«c112f8ad 멈춤(워치에서)» · «c112f8ad 연결 끊김»)
+const evClass = (code, text) => {
+  const t = String(text || '');
+  if (code === 'watch_control') return /앱 열기|권한 없음/.test(t) ? 'bad' : /멈춤/.test(t) ? 'warn' : 'info';
+  if (code === 'watch_link') return /끊김/.test(t) ? 'warn' : /다시 붙음/.test(t) ? 'ok' : 'info';
+  return EV.bad.includes(code) ? 'bad' : EV.warn.includes(code) ? 'warn' : EV.ok.includes(code) ? 'ok' : 'info';
+};
 const evMark = { bad: '!', warn: '!', ok: '✓', info: 'i' };
 
 // 로그 — 폰이 남긴 events.csv를 그대로 (최근이 위)
@@ -422,11 +459,11 @@ function renderEvents() {
   const evs = (state.events || []).filter((e) => e.kst).slice().sort((a, b) => String(b.kst).localeCompare(String(a.kst)));
   if (!evs.length) { $('events').innerHTML = '<div class="empty">events.csv가 없습니다.</div>'; return; }
   const only = $('issuesOnly').checked;
-  const list = only ? evs.filter((e) => ['bad', 'warn'].includes(evClass(e.code))) : evs;
-  const nIssue = evs.filter((e) => ['bad', 'warn'].includes(evClass(e.code))).length;
+  const list = only ? evs.filter((e) => ['bad', 'warn'].includes(evClass(e.code, e.text))) : evs;
+  const nIssue = evs.filter((e) => ['bad', 'warn'].includes(evClass(e.code, e.text))).length;
   let html = `<div class="summary"><span>전체 <b>${fmtInt(evs.length)}</b>줄</span><span>이슈 <b>${fmtInt(nIssue)}</b>줄</span></div>`;
   html += list.length ? '<div class="logbox"><table class="log"><thead><tr><th>날짜</th><th>시각</th><th></th><th>내용</th><th>코드</th></tr></thead><tbody>' + list.map((e) => {
-    const c = evClass(e.code);
+    const c = evClass(e.code, e.text);
     return `<tr class="lv-${c}"><td>${esc(String(e.kst).slice(5, 10))}</td><td>${esc(String(e.kst).slice(11, 19))}</td><td><span class="ic ${c}">${evMark[c]}</span></td><td class="tx">${esc(e.text)}</td><td class="cd">${esc(e.code)}</td></tr>`;
   }).join('') + '</tbody></table></div>' : '<div class="empty">이슈 줄이 없습니다.</div>';
   $('events').innerHTML = html;
@@ -444,10 +481,14 @@ function ackOf(pid) { const d = phoneDir(pid); return d && d.ack; }
 
 // 명령 하나의 상태 — 보냄(대기) · 반영됨 · 거절 · 오래 대기
 function cmdState(pid) {
-  const p = ctl.pending.get(pid), a = ackOf(pid), now = Date.now();
+  const p = ctl.pending.get(pid), a = ackOf(pid), now = Date.now(), o = otherPending(pid);
   if (p && (!a || a.seq < p.seq)) {
     const min = Math.floor((now - p.at) / 60e3);
     return min >= CFG.ackWarnMinutes ? ['bad', `반영 안 됨 · ${min}분 — 폰·망 확인`] : ['wait', `보냄 · 폰 확인 대기${min ? ` ${min}분` : ''}`];
+  }
+  if (o) {
+    const min = Math.floor((now - (o.issued_at || now)) / 60e3), what = `${({ start: '시작', end: '종료', rename: '번호 고침', sync_now: '지금 보내기' })[o.action] || o.action || ''} ${o.rename_to || o.subject_id || ''}`.trim();
+    return min >= CFG.ackWarnMinutes ? ['bad', `반영 안 됨 · ${min}분 — ${what}(다른 창에서 보냄) · 폰·망 확인`] : ['wait', `보냄(다른 창) · ${what} · 폰 확인 대기${min ? ` ${min}분` : ''}`];
   }
   if (!a) return ['', '—'];
   const t = `${kstHM(a.applied_at)} ${({ start: '시작', end: '종료', rename: '번호 고침', sync_now: '지금 보내기' })[a.action] || ''}`;
@@ -479,6 +520,18 @@ function phoneList() {
   const dirs = state.phoneDirs ? [...state.phoneDirs.entries()] : [];
   return dirs.sort((x, y) => String(x[1].createdTime || x[0]).localeCompare(String(y[1].createdTime || y[0]))).map(([pid]) => pid);
 }
+// 폰 화면을 열면 방문 기록을 한 칸 쌓는다 — «뒤로»는 사이트를 떠나지 않고 폰 화면을 닫는다
+function setDrawer(pid, on) {
+  const had = ctl.drawers.size;
+  if (on) ctl.drawers.add(pid); else { ctl.drawers.delete(pid); if (ctl.open && ctl.open.pid === pid) ctl.open = null; }
+  if (!had && ctl.drawers.size && !(history.state && history.state.avsDrawer)) { try { history.pushState({ avsDrawer: 1 }, ''); } catch (e) { /* 막힌 곳 */ } }
+  if (had && !ctl.drawers.size && history.state && history.state.avsDrawer) { ctl.backing = true; history.back(); }
+  renderCtl();
+}
+addEventListener('popstate', () => {
+  if (ctl.backing) { ctl.backing = false; return; }    // ✕로 닫으며 쌓은 칸을 걷은 것
+  if (ctl.drawers && ctl.drawers.size) { ctl.drawers.clear(); ctl.open = null; renderCtl(); }
+});
 function renderCtl() {
   const list = phoneList(), now = Date.now();
   if (!ctl.drawers) ctl.drawers = new Set();
@@ -487,12 +540,16 @@ function renderCtl() {
     const p = state.phones.find((x) => x._dir === pid) || {}, stale = !p.at || now - p.at > 3 * 60e3, tone = (homeOf(p, now).lines || []).some((l) => l.tone === 'bad') ? 'bad' : stale ? 'warn' : 'ok';
     return `<button class="rail-b${ctl.drawers.has(pid) ? ' on' : ''}" data-pid="${esc(pid)}" title="${esc(pid)}"><i class="dot ${tone}"></i><b>MONITOR ${i + 1}</b><span>${esc(pid.slice(0, 8))}</span><span>${esc(currentSubject(pid) || '연구번호 없음')}</span></button>`;
   }).join('') : '<div class="rail-e">v2 폰이 아직 없습니다</div>');
-  rail.querySelectorAll('.rail-b').forEach((b) => (b.onclick = () => { const pid = b.dataset.pid; ctl.drawers.has(pid) ? ctl.drawers.delete(pid) : ctl.drawers.add(pid); renderCtl(); }));
+  rail.querySelectorAll('.rail-b').forEach((b) => (b.onclick = () => setDrawer(b.dataset.pid, !ctl.drawers.has(b.dataset.pid))));
   [...ctl.drawers].forEach((pid) => { if (!list.includes(pid)) ctl.drawers.delete(pid); });
+  const typed = (() => { if (!ctl.open) return null; const box = formBox(ctl.open.pid); if (!box || !box.querySelector('#cf1')) return null; const a = document.activeElement;
+    return { v1: box.querySelector('#cf1').value, v2: (box.querySelector('#cf2') || {}).value, msg: (box.querySelector('#cfMsg') || {}).textContent, focus: a && box.contains(a) ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null, scroll: (box.closest('.drawer') || {}).scrollTop }; })();
+  const scrolls = new Map([...document.querySelectorAll('#drawers .drawer')].map((d) => [d.dataset.pid, d.scrollTop]));
   $('drawers').innerHTML = [...ctl.drawers].map((pid) => drawerHtml(pid, list.indexOf(pid) + 1, now)).join('');
+  document.querySelectorAll('#drawers .drawer').forEach((d) => { if (scrolls.has(d.dataset.pid)) d.scrollTop = scrolls.get(d.dataset.pid); });
   document.querySelectorAll('#drawers .drawer').forEach((dw) => {
     const pid = dw.dataset.pid;
-    dw.querySelector('.dw-x').onclick = () => { ctl.drawers.delete(pid); renderCtl(); };
+    dw.querySelector('.dw-x').onclick = () => setDrawer(pid, false);
     dw.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => {
       if (b.dataset.act === 'sync') { if (isPending(pid)) { alertLine(pid, '앞 명령이 아직 반영되지 않았습니다 — 반영된 뒤 보내세요'); return; } b.disabled = true; sendCommand(pid, { action: 'sync_now' }).then(() => { renderCtl(); watchAcks(); }).catch((e) => { b.disabled = false; alertLine(pid, '보내기 실패 — ' + e.message); }); return; }
       openForm(pid, b.dataset.act);
@@ -500,7 +557,16 @@ function renderCtl() {
   });
   document.querySelectorAll('#drawers details.diag').forEach((dt) => { const pid = dt.closest('.drawer').dataset.pid; if (ctl.diagOpen && ctl.diagOpen.has(pid)) { dt.open = true; diag(pid, dt.querySelector('.diag-b')); }
     dt.addEventListener('toggle', () => { ctl.diagOpen = ctl.diagOpen || new Set(); if (dt.open) { ctl.diagOpen.add(pid); diag(pid, dt.querySelector('.diag-b')); } else ctl.diagOpen.delete(pid); }); });
-  if (ctl.open && ctl.drawers.has(ctl.open.pid)) openForm(ctl.open.pid, ctl.open.act, true);
+  if (ctl.open && ctl.drawers.has(ctl.open.pid)) {
+    openForm(ctl.open.pid, ctl.open.act, true);
+    const box = formBox(ctl.open.pid);
+    if (typed && box && box.querySelector('#cf1')) {
+      box.querySelector('#cf1').value = typed.v1 || '';
+      if (box.querySelector('#cf2') && typed.v2 !== undefined) box.querySelector('#cf2').value = typed.v2 || '';
+      if (typed.msg && box.querySelector('#cfMsg')) box.querySelector('#cfMsg').textContent = typed.msg;
+      if (typed.focus) { const el = box.querySelector('#' + typed.focus.id); if (el) { el.focus({ preventScroll: true }); try { el.setSelectionRange(typed.focus.s, typed.focus.e); } catch (e) { /* 지원 안 함 */ } } }
+    }
+  }
 }
 
 // 워치마다 한 줄(A59) — 폰이 status.json 의 watches 로 올린 것을 그대로. 없으면(2.1.6 이하) 옛 한 줄
@@ -579,7 +645,9 @@ async function fastOnce() {
       if (i >= 0) state.phones[i] = st; else state.phones.push(st);
     }
     if (d.files['command_ack.json']) d.ack = JSON.parse(await cachedText(d.files['command_ack.json']));
+    if (d.files['command.json']) { try { d.cmd = JSON.parse(await cachedText(d.files['command.json'])); } catch (e) { /* 깨진 파일 */ } }
   });
+  if ([...state.phoneDirs.keys()].some((pid) => otherPending(pid))) renderCtl();
   const changed = state.phones.some((p) => before.get(p._dir) !== `${p.subject_id}|${p.watch_device_id}|${p.at}`);
   if (subjChanged || state.phones.some((p) => p.subject_id && !state.subjects.some((x) => x.info.subject_id === p.subject_id))) quickRefresh();
   else if (changed) { renderCtl(); renderCohort(); }
@@ -618,7 +686,9 @@ async function diag(pid, box) {
   const list = rows.filter((r) => { const k = r[0] + r[1] + r[2]; if (seen.has(k)) return false; seen.add(k); return true; }).sort((x, y) => y[0] - x[0]).slice(0, 60);
   box.innerHTML = list.length ? '<table class="loglist">' + list.map(([t, c, x]) => `<tr><td>${kstDate(t).slice(5)} ${kstFull(t).slice(0, 5)}</td><td><b>${esc(c)}</b></td><td>${esc(x)}</td></tr>`).join('') + '</table><div class="muted small">폰 기록은 올리기 회차(15분 · 지금 보내기)에 맞춰 늦게 보일 수 있습니다</div>' : '<span class="muted">아직 기록이 없습니다</span>';
 }
-function isPending(pid) { const p = ctl.pending.get(pid), a = ackOf(pid); return !!p && (!a || a.seq < p.seq); }
+function isPending(pid) { const p = ctl.pending.get(pid), a = ackOf(pid); return (!!p && (!a || a.seq < p.seq)) || !!otherPending(pid); }
+// 드라이브의 command.json이 결과(ack)보다 새 것인데 이 창이 보낸 것이 아니면 — 다른 창에서 보냈거나, 이 창을 새로고침한 뒤
+function otherPending(pid) { const d = phoneDir(pid), c = d && d.cmd, a = ackOf(pid), p = ctl.pending.get(pid); return c && c.seq && (!a || a.seq < c.seq) && !(p && p.seq >= c.seq) ? c : null; }
 function openForm(pid, act, keep) {
   if (isPending(pid)) { alertLine(pid, '앞 명령이 아직 반영되지 않았습니다 — 반영된 뒤 보내세요(명령은 하나씩 갑니다)'); return; }
   ctl.open = { pid, act };
@@ -636,7 +706,7 @@ function openForm(pid, act, keep) {
   const q = (id) => box.querySelector('#' + id);
   q('cfNo').onclick = () => { ctl.open = null; box.innerHTML = ''; box.dataset.k = ''; };
   q('cfGo').onclick = () => submitForm(pid, act);
-  q('cf1').focus();
+  if (!keep) q('cf1').focus();   // 다시 그릴 때는 키보드를 올리지 않는다(폰)
 }
 
 async function submitForm(pid, act) {
@@ -659,7 +729,7 @@ async function submitForm(pid, act) {
     await sendCommand(pid, cmd);
     ctl.open = null; box.innerHTML = ''; box.dataset.k = '';
     renderCtl(); watchAcks();
-  } catch (e) { msg.textContent = '보내기 실패 — ' + e.message; q('cfGo').disabled = false; }
+  } catch (e) { msg.textContent = e.message === 'LOGIN' ? '보내기 실패 — 로그인이 만료되었습니다. 위 띠에서 다시 로그인한 뒤 보내세요' : '보내기 실패 — ' + e.message; q('cfGo').disabled = false; }
 }
 
 // command.json을 같은 파일 id에 덮어쓴다(없으면 만든다). seq는 앞 명령·처리 결과보다 1 크게
@@ -667,13 +737,13 @@ async function sendCommand(pid, body) {
   const d = phoneDir(pid); if (!d) throw new Error('폰 폴더 없음');
   let prev = 0;
   if (d.files['command.json'] && !DEMO) { try { prev = JSON.parse(await fileText(d.files['command.json'].id)).seq || 0; } catch (e) { prev = 0; } }
-  prev = Math.max(prev, (d.ack && d.ack.seq) || 0, (ctl.pending.get(pid) || {}).seq || 0, d.lastSeq || 0);
+  prev = Math.max(prev, (d.ack && d.ack.seq) || 0, (ctl.pending.get(pid) || {}).seq || 0, d.lastSeq || 0, (d.cmd && d.cmd.seq) || 0);
   const now = Date.now();
   const cmd = { format: 'avs-cmd/1', cmd_id: (crypto.randomUUID ? crypto.randomUUID() : String(now) + Math.random().toString(16).slice(2)), seq: prev + 1, issued_at: now, issued_kst: `${kstDate(now)} ${kstFull(now).slice(0, 8)}`, phone_id: pid, ...body };
   if (DEMO) { demo.command(pid, cmd); }
   else {
     const text = JSON.stringify(cmd, null, 1);
-    if (Date.now() > state.tokenExp) await requestToken('');
+    await ensureToken();
     let res;
     if (d.files['command.json']) {
       res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${d.files['command.json'].id}?uploadType=media`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + state.token, 'Content-Type': 'application/json' }, body: text });
@@ -685,7 +755,7 @@ async function sendCommand(pid, body) {
     }
     if (!res.ok) throw new Error(`드라이브 ${res.status}`);
   }
-  d.lastSeq = cmd.seq;
+  d.lastSeq = cmd.seq; d.cmd = cmd;
   ctl.pending.set(pid, { seq: cmd.seq, cmd, at: now });
 }
 
@@ -715,7 +785,19 @@ function watchAcks() {
 
 /* ---------------- 말풍선 ---------------- */
 
+document.addEventListener('pointerdown', (ev) => {
+  if (ev.pointerType !== 'touch') return;
+  const t = ev.target.closest('[data-tip]'), tip = $('tip');
+  clearTimeout(state.tipT); state.touchTip = false;
+  if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip; tip.hidden = false; state.touchTip = true;
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.max(4, Math.min(window.innerWidth - w - 4, ev.clientX - w / 2)) + 'px';
+  tip.style.top = (ev.clientY - h - 18 < 0 ? ev.clientY + 22 : ev.clientY - h - 18) + 'px';
+  state.tipT = setTimeout(() => { tip.hidden = true; state.touchTip = false; }, 3500);
+}, { passive: true });
 document.addEventListener('mousemove', (ev) => {
+  if (state.touchTip) return;
   const t = ev.target.closest('[data-tip]');
   const tip = $('tip');
   if (!t) { tip.hidden = true; return; }
@@ -741,8 +823,8 @@ function signedIn() {
 }
 
 function signOut() {
-  if (state.token && window.google) google.accounts.oauth2.revoke(state.token, () => {});
-  state.token = null;
+  if (state.token && window.google && google.accounts) google.accounts.oauth2.revoke(state.token, () => {});
+  state.token = null; forgetToken();
   location.reload();
 }
 
@@ -920,6 +1002,7 @@ function softRefresh() {
   const old = new Map(sig.files.map((f) => [f.name, f.rows]));
   sig.comp = completeness(sig.tag);
   sig.files = sig.comp.files.map((f) => ({ name: f.r.file, t0: f.t0, t1: f.t1, rows: f.n, fill: f.pct, status: f.r.status }));
+  if (!sig.files.length) { setTracker(sig.tag, null); return; }
   sig.T0 = sig.files[0].t0; sig.T1 = Math.max(...sig.files.map((f) => f.t1));
   sig.files.forEach((f) => { if (old.get(f.name) !== f.rows) { sig.cache.delete(f.name); sig.failed.delete(f.name); sig.sum.delete(f.name); } });
   sig.alarms = alarmSpans(); sig.wstate = watchSpans(); sig.swaps = swapEvents();
@@ -932,13 +1015,14 @@ function setTracker(tag, t) {
   sig.tag = tag; $('pickFile').value = tag;
   sig.comp = completeness(tag);
   sig.files = sig.comp.files.map((f) => ({ name: f.r.file, t0: f.t0, t1: f.t1, rows: f.n, fill: f.pct, status: f.r.status }));
+  if (!sig.files.length) { sig.tag = null; $('signal').innerHTML = '<div class="empty">이 트래커의 시간 파일에 아직 샘플 시각이 적히지 않았습니다 — 잠시 뒤 다시 보세요.</div>'; return; }
   sig.T0 = sig.files[0].t0; sig.T1 = Math.max(...sig.files.map((f) => f.t1));
   sig.rate = RATE[tag] || 0;
   sig.scanId++;
   if (!sameTag) { sig.sum.clear(); sig.cols = null; sig.chans = []; sig.header = null; sig.view.len = sig.rate >= 10 ? 30 : sig.rate >= 1 ? 1800 : 1800; }
   sig.failed.clear();
   sig.alarms = alarmSpans(); sig.wstate = watchSpans(); sig.swaps = swapEvents();
-  sig.issues = (state.events || []).filter((e) => ['bad', 'warn'].includes(evClass(e.code)) && e.code !== 'watch_lost' && e.code !== 'watch_switch').map((e) => ({ ...e, ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00') })).filter((e) => !isNaN(e.ms));
+  sig.issues = (state.events || []).filter((e) => ['bad', 'warn'].includes(evClass(e.code, e.text)) && e.code !== 'watch_lost' && e.code !== 'watch_switch').map((e) => ({ ...e, ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00') })).filter((e) => !isNaN(e.ms));
   renderSignalShell();
   seek(t ?? sig.T1 - sig.view.len * 1000);
 }
@@ -1057,9 +1141,10 @@ function renderSignalShell() {
   document.querySelectorAll('#signal [data-ov]').forEach((b) => (b.onclick = () => { sig.ovSpan = +b.dataset.ov; drawAll(); }));
   $('dayPrev').onclick = () => goDay(-1);
   $('dayNext').onclick = () => goDay(1);
-  ov.addEventListener('pointerdown', (e) => { sig.ovFreeze = ovRange(); dragOv = true; ov.setPointerCapture(e.pointerId); ovSeek(e); });
+  ov.addEventListener('pointerdown', (e) => { ov.dataset.tip = ovTip(ovT(e), e.offsetY); sig.ovFreeze = ovRange(); dragOv = true; ov.setPointerCapture(e.pointerId); ovSeek(e); });
   ov.addEventListener('pointermove', (e) => { if (dragOv) ovSeek(e); });
-  ov.addEventListener('pointerup', () => { dragOv = false; sig.ovFreeze = null; drawAll(); });
+  const ovEnd = () => { dragOv = false; sig.ovFreeze = null; drawAll(); };
+  ov.addEventListener('pointerup', ovEnd); ov.addEventListener('pointercancel', ovEnd);
   $('sigRange').addEventListener('input', (e) => seek(+e.target.value));
   $('sigPrev').onclick = () => seek(sig.view.t - sig.view.len * 500);
   $('sigNext').onclick = () => seek(sig.view.t + sig.view.len * 500);
@@ -1081,7 +1166,8 @@ function renderChannels() {
   document.querySelectorAll('#signal canvas.sigc').forEach((c) => {
     let drag = null;
     c.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, t: sig.view.t }; c.setPointerCapture(e.pointerId); c.classList.add('grab'); });
-    c.addEventListener('pointerup', () => { drag = null; c.classList.remove('grab'); });
+    const end = () => { drag = null; c.classList.remove('grab'); };
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
     c.addEventListener('pointerleave', () => { if (!drag) { sig.hoverT = null; drawCursor(); } });
     c.addEventListener('pointermove', (e) => {
       const m = c._map; if (!m) return;
@@ -1442,6 +1528,7 @@ if (DEMO) {
   signedIn();
 } else if (CFG.clientId) {
   initAuth();
+  if (restoreToken()) signedIn();   // 같은 탭에서 새로고침 — 1시간 안이면 로그인 창 없이
 }
 }
 start();
