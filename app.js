@@ -1138,13 +1138,14 @@ function renderSignalShell() {
     seek((hit ? hit[0] - 5000 : t) - (hit ? 0 : sig.view.len * 500)); };
   ov.addEventListener('mousemove', (e) => { ov.dataset.tip = ovTip(ovT(e), e.offsetY); });
   ov.addEventListener('wheel', (e) => { e.preventDefault(); const i = OV_SPANS.findIndex(([ms]) => ms === sig.ovSpan); const j = Math.max(0, Math.min(OV_SPANS.length - 1, i + (e.deltaY > 0 ? -1 : 1))); if (j !== i) { sig.ovSpan = OV_SPANS[j][0]; drawAll(); } }, { passive: false });
-  document.querySelectorAll('#signal [data-ov]').forEach((b) => (b.onclick = () => { sig.ovSpan = +b.dataset.ov; drawAll(); }));
-  $('dayPrev').onclick = () => goDay(-1);
-  $('dayNext').onclick = () => goDay(1);
+  // 폭 단추 — 앞서 막대를 누르던 손길이 끝나지 않은 채 남아 있어도(폰에서 화면 넘김으로 빼앗긴 경우) 풀고 바꾼다
+  document.querySelectorAll('#signal [data-ov]').forEach((b) => (b.onclick = () => { dragOv = false; sig.ovFreeze = null; sig.ovSpan = +b.dataset.ov; drawAll(); }));
+  $('dayPrev').onclick = () => { dragOv = false; sig.ovFreeze = null; goDay(-1); };
+  $('dayNext').onclick = () => { dragOv = false; sig.ovFreeze = null; goDay(1); };
   ov.addEventListener('pointerdown', (e) => { ov.dataset.tip = ovTip(ovT(e), e.offsetY); sig.ovFreeze = ovRange(); dragOv = true; ov.setPointerCapture(e.pointerId); ovSeek(e); });
   ov.addEventListener('pointermove', (e) => { if (dragOv) ovSeek(e); });
   const ovEnd = () => { dragOv = false; sig.ovFreeze = null; drawAll(); };
-  ov.addEventListener('pointerup', ovEnd); ov.addEventListener('pointercancel', ovEnd);
+  ov.addEventListener('pointerup', ovEnd); ov.addEventListener('pointercancel', ovEnd); ov.addEventListener('lostpointercapture', () => { if (dragOv || sig.ovFreeze) ovEnd(); });
   $('sigRange').addEventListener('input', (e) => seek(+e.target.value));
   $('sigPrev').onclick = () => seek(sig.view.t - sig.view.len * 500);
   $('sigNext').onclick = () => seek(sig.view.t + sig.view.len * 500);
