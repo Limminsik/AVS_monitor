@@ -843,12 +843,12 @@ $('btnLogin').addEventListener('click', () => {
 // 원자료는 한 시간 파일로 나뉘어 있지만, 화면에서는 시간축 하나로 잇는다.
 // 보는 창이 걸친 시간 파일만 드라이브에서 읽고(앞뒤 파일은 미리 읽음), 최근 몇 개만 메모리에 둔다.
 
-// 워치 상태 띠 — events.csv 의 watch_control(«c112f8ad 충전 중»)로 구간을 만든다. 워치가 둘이면 수집 중 > 멈춤 > 충전 > 대기 순으로 한 줄
+// 워치 상태 띠 — events.csv 의 watch_control(«워치 제어 상태 c112f8ad 충전 중 · 수집 안 함»)로 구간을 만든다. 앞말은 건너뛰고 8자리와 상태만 읽는다. «수집 안 함»이 «수집 중»으로 읽히지 않게 쉬는 상태를 먼저 가른다. 워치가 둘이면 수집 중 > 멈춤 > 충전 > 대기 순으로 한 줄
 const WS_COL = { collecting: '#1E9E50', stopped: '#D98A1C', charging: '#4A7FB0', standby: '#6B7480', bad: '#C24A2A' };
 const WS_TXT = { collecting: '수집 중', stopped: '멈춤', charging: '충전 중', standby: '대기', bad: '앱 열기 필요' };
-const wsOf = (t) => (/수집/.test(t) ? 'collecting' : /충전/.test(t) ? 'charging' : /멈춤/.test(t) ? 'stopped' : /대기/.test(t) ? 'standby' : /앱 열기|권한/.test(t) ? 'bad' : null);
+const wsOf = (t) => (/충전/.test(t) ? 'charging' : /멈춤/.test(t) ? 'stopped' : /대기|미착용/.test(t) ? 'standby' : /앱 열기|권한/.test(t) ? 'bad' : /수집 중/.test(t) ? 'collecting' : null);
 function watchSpans() {
-  const evs = (state.events || []).filter((e) => e.code === 'watch_control').map((e) => { const m = String(e.text || '').match(/^(\S{6,})\s+(.*)$/); return { ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00'), id: m ? m[1] : '?', st: wsOf(m ? m[2] : e.text) }; }).filter((e) => !isNaN(e.ms) && e.st).sort((p, q) => p.ms - q.ms);
+  const evs = (state.events || []).filter((e) => e.code === 'watch_control').map((e) => { const m = String(e.text || '').match(/(?:^|\s)([0-9a-z]{8})\s+(.*)$/); return { ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00'), id: m ? m[1] : '?', st: wsOf(m ? m[2] : e.text) }; }).filter((e) => !isNaN(e.ms) && e.st).sort((p, q) => p.ms - q.ms);
   const cur = {}, out = [], rank = ['collecting', 'stopped', 'charging', 'standby', 'bad'];
   const pick = () => { const v = Object.values(cur); return rank.find((r) => v.includes(r)) || null; };
   evs.forEach((e, i) => { cur[e.id] = e.st; const end = i + 1 < evs.length ? evs[i + 1].ms : Math.max(e.ms, (sig.comp && sig.comp.end) || Date.now());
