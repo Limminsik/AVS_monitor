@@ -97,6 +97,9 @@ select { font:13px var(--sans); padding:4px 28px 4px 10px; appearance:none; back
 .pill.bad { color:#fff; background:var(--red); }
 .pill.bad::before { background:#fff; }
 .pill.off { color:var(--ink2); background:var(--gray-soft); border-color:var(--line); }
+/* 2.2.0 — 워치 «충전 중»의 파랑(수집 중 초록 · 대기 중 회색 · 측정 불가 빨강) */
+.pill.chg { color:#1F4E79; background:#E8F0F8; border-color:#B7CCE1; }
+.pill.chg::before { background:#4A7FB0; }
 
 .rows { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:12.5px; border-top:1px solid var(--line2); padding-top:6px; }
 .rows dt { color:var(--ink3); }
@@ -384,7 +387,7 @@ body.has-rail main, body.has-rail .foot { padding-right:140px; }
 .pl span { color:var(--ink2); }
 .dot { width:9px; height:9px; border-radius:50%; margin-top:3px; background:#9AA4AE; display:inline-block; }
 /* 폰 앱 첫 화면과 같은 색(Tone: OK · BAD · WARN · WAIT) */
-.dot.ok { background:#2E7D32; } .dot.bad { background:#C62828; } .dot.warn { background:#EF6C00; } .dot.wait { background:#78909C; }
+.dot.ok { background:#2E7D32; } .dot.bad { background:#C62828; } .dot.warn { background:#EF6C00; } .dot.wait { background:#78909C; } .dot.charge, .dot.chg { background:#4A7FB0; }
 .pfoot { margin-top:10px; padding-top:8px; border-top:1px solid #E3E7EC; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; }
 .pfoot .pf-logo { height:14px; width:auto; display:block; }
 .pfoot .pf-lic { font-size:9.5px; color:var(--ink3); }
@@ -398,6 +401,9 @@ body.has-rail main, body.has-rail .foot { padding-right:140px; }
 .dw-info { display:flex; flex-direction:column; gap:7px; font-size:12.5px; }
 .dw-info .k { display:inline-block; width:34px; color:var(--ink3); font-size:12px; }
 .dw-info .small { font-size:11px; }
+/* 2.2.0 — 워치 줄이 길어도 서랍 밖으로 나가지 않게 알약 안에서 줄을 바꾼다(«소식 없음 · 마지막 … · 2시간 13분») */
+.dw-info .pill { white-space:normal; max-width:100%; box-sizing:border-box; align-items:flex-start; }
+.dw-info .pill::before { flex:none; margin-top:5px; }
 .warnline { color:var(--red); font-size:12px; }
 .drawer .ctl-form { margin:0; flex-direction:column; align-items:stretch; }
 .drawer .ctl-form input { min-width:0; width:100%; box-sizing:border-box; }

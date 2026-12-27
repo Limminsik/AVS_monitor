@@ -3,11 +3,11 @@
 
 const CFG = Object.assign({ clientId: '', rootFolderName: 'AVS_raw', refreshMinutes: 5, fastSeconds: 15, ackPollSeconds: 20, ackWarnMinutes: 2 }, window.AVS_CONFIG || {});
 /* 머리 막대에 작게 보이는 웹 판. 폰·워치 앱과 같은 번호로 맞춘다 — 나란히 놓고 같은 판인지 본다. */
-const VERSION = 'v2.1.9';
+const VERSION = 'v2.2.0';
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const DRIVE = 'https://www.googleapis.com/drive/v3/';
 const FOLDER = 'application/vnd.google-apps.folder';
-const GOAL_HOURS = 100, GOAL_DAYS = 5, GOAL_SUBJECTS = 100;
+const GOAL_HOURS = 100, GOAL_DAYS = 5;
 const RATE = { PPG: 25, ACC: 25, HR: 1, EDA: 1, TEMP: 1 / 60 };
 const DEMO = new URLSearchParams(location.search).has('demo');
 
@@ -249,7 +249,7 @@ function renderCohort() {
   const done = state.subjects.length - current;
   const small = (t) => `<small style="font-size:14px;color:var(--ink3);font-weight:500"> ${t}</small>`;
   $('kpis').innerHTML = [
-    ['코호트', `${state.subjects.length}${small('/ ' + GOAL_SUBJECTS + '명')}`],
+    ['코호트', `${state.subjects.length}${small('명')}`],
     ['현재 수집', `${current}${small('명')}`],
     ['수집 완료', `${done}${small('명')}`],
   ].map(([l, v]) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`).join('');
@@ -445,10 +445,10 @@ const EV = {
   warn: ['relay_restart', 'relay_timeout', 'space_low', 'watch_switch', 'drive_name_conflict', 'many_roots', 'subject_conflict', 'watch_lost'],
   ok: ['subject_start', 'subject_end', 'google_ok', 'drive_ok', 'watch_back'],
 };
-// 워치 상태·연결 줄은 글로 가른다(«c112f8ad 멈춤(워치에서)» · «c112f8ad 연결 끊김»)
+// 워치 상태·연결 줄은 글로 가른다(«c112f8ad 측정 불가 · 앱 열기 필요» · «c112f8ad 연결 끊김»). 2.1.9까지의 말(«앱 열기 필요» · «멈춤(워치에서)»)도 읽는다
 const evClass = (code, text) => {
   const t = String(text || '');
-  if (code === 'watch_control') return /앱 열기|권한 없음/.test(t) ? 'bad' : /멈춤/.test(t) ? 'warn' : 'info';
+  if (code === 'watch_control') return /측정 불가|앱 열기|권한 없음/.test(t) ? 'bad' : /멈춤/.test(t) ? 'warn' : 'info';
   if (code === 'watch_link') return /끊김/.test(t) ? 'warn' : /다시 붙음/.test(t) ? 'ok' : 'info';
   return EV.bad.includes(code) ? 'bad' : EV.warn.includes(code) ? 'warn' : EV.ok.includes(code) ? 'ok' : 'info';
 };
@@ -473,7 +473,8 @@ function renderEvents() {
 /* ---------------- 대상자 관리 (v2) — 웹 → 드라이브 command.json → 폰(3분) → 워치 ---------------- */
 
 const ID_RULE = /^[A-Za-z0-9_-]{1,32}$/;
-const WSTATE = { collecting: ['ok', '수집 중'], charging: ['off', '충전 중 · 수집 안 함'], off_wrist: ['off', '미착용 · 수집 안 함'], stopped: ['warn', '멈춤(워치에서)'], standby: ['off', '대기'], needs_open: ['bad', '앱 열기 필요'], no_permission: ['bad', '권한 없음'] };
+// 워치 상태는 넷이다(2.2.0) — 수집 중(초록) · 충전 중(파랑) · 대기 중(회색) · 측정 불가(빨강). 워치 · 폰 · 웹이 같은 말을 쓴다
+const WSTATE = { collecting: ['ok', '수집 중'], charging: ['chg', '충전 중'], off_wrist: ['off', '대기 중'], stopped: ['off', '대기 중'], standby: ['off', '대기 중'], needs_open: ['bad', '측정 불가'], no_permission: ['bad', '측정 불가'] };
 const ctl = { open: null, pending: new Map(), timer: null, poll: null };   // pending: 폰 → {seq, cmd, at}
 
 function phoneDir(pid) { return (state.phoneDirs && state.phoneDirs.get(pid)) || null; }
@@ -509,7 +510,7 @@ function reage(text, dt, label) {
 }
 function homeOf(p, now) {
   if (p.home && p.home.lines) return p.home;
-  const w = p.last_sample_at && now - p.last_sample_at <= 10e3 ? ['ok', `받는 중 · ${ago(p.last_sample_at, now)}`] : p.last_sample_at ? ['bad', `안 옵니다 · ${ago(p.last_sample_at, now)}`] : ['bad', '아직 받은 것이 없습니다'];
+  const w = p.last_sample_at && now - p.last_sample_at <= 10e3 ? ['ok', `수집 중 · ${ago(p.last_sample_at, now)}`] : p.last_sample_at ? ['warn', `자료 없음 · 마지막 ${ago(p.last_sample_at, now)}`] : ['bad', '아직 받은 것이 없습니다'];
   return { subject: { title: p.subject_id || '연구번호 없음', missing: !p.subject_id, note: '', goal: '' },
     lines: [{ label: '워치', text: w[1] + (p.watch_device_id ? ' · ' + String(p.watch_device_id).slice(0, 8) : ''), tone: w[0] },
       { label: '드라이브', text: p.drive_last_ok_at ? `올림 · ${ago(p.drive_last_ok_at, now)} · 밀린 것 ${p.drive_pending_files || 0}` : '아직 올린 것이 없습니다', tone: p.google_connected === false ? 'wait' : 'ok' }], remote_note: '' };
@@ -537,7 +538,7 @@ function renderCtl() {
   if (!ctl.drawers) ctl.drawers = new Set();
   const rail = $('rail'); rail.hidden = false; document.body.classList.add('has-rail');
   rail.innerHTML = '<div class="rail-h">폰 화면</div>' + (list.length ? list.map((pid, i) => {
-    const p = state.phones.find((x) => x._dir === pid) || {}, stale = !p.at || now - p.at > 3 * 60e3, tone = (homeOf(p, now).lines || []).some((l) => l.tone === 'bad') ? 'bad' : stale ? 'warn' : 'ok';
+    const p = state.phones.find((x) => x._dir === pid) || {}, stale = !p.at || now - p.at > 3 * 60e3, hl = homeOf(p, now).lines || [], tone = hl.some((l) => l.tone === 'bad') ? 'bad' : stale || hl.some((l) => l.tone === 'warn') ? 'warn' : 'ok';
     return `<button class="rail-b${ctl.drawers.has(pid) ? ' on' : ''}" data-pid="${esc(pid)}" title="${esc(pid)}"><i class="dot ${tone}"></i><b>MONITOR ${i + 1}</b><span>${esc(pid.slice(0, 8))}</span><span>${esc(currentSubject(pid) || '연구번호 없음')}</span></button>`;
   }).join('') : '<div class="rail-e">v2 폰이 아직 없습니다</div>');
   rail.querySelectorAll('.rail-b').forEach((b) => (b.onclick = () => setDrawer(b.dataset.pid, !ctl.drawers.has(b.dataset.pid))));
@@ -570,7 +571,7 @@ function renderCtl() {
 }
 
 // 워치마다 한 줄(A59) — 폰이 status.json 의 watches 로 올린 것을 그대로. 없으면(2.1.6 이하) 옛 한 줄
-const WTONE = { ok: 'ok', wait: 'off', warn: 'warn', bad: 'bad' };
+const WTONE = { ok: 'ok', wait: 'off', warn: 'warn', bad: 'bad', charge: 'chg' };
 function watchRows(p, w, ws) {
   const list = Array.isArray(p.watches) ? p.watches.filter((x) => x && x.id) : [];
   if (!list.length) return `<div><span class="k">워치</span> ${w.state ? `<span class="pill ${ws[0]}">${ws[1]}</span>` : '<span class="muted">—</span>'} <span class="id">${esc(String(w.id || p.watch_device_id || '').slice(0, 8))}${w.at ? ' · ' + kstHM(w.at) : ''}</span></div>`;
@@ -843,21 +844,22 @@ $('btnLogin').addEventListener('click', () => {
 // 원자료는 한 시간 파일로 나뉘어 있지만, 화면에서는 시간축 하나로 잇는다.
 // 보는 창이 걸친 시간 파일만 드라이브에서 읽고(앞뒤 파일은 미리 읽음), 최근 몇 개만 메모리에 둔다.
 
-// 워치 상태 띠 — events.csv 의 watch_control(«워치 제어 상태 c112f8ad 충전 중 · 수집 안 함»)로 구간을 만든다. 앞말은 건너뛰고 8자리와 상태만 읽는다. «수집 안 함»이 «수집 중»으로 읽히지 않게 쉬는 상태를 먼저 가른다. 워치가 둘이면 수집 중 > 멈춤 > 충전 > 대기 순으로 한 줄
-const WS_COL = { collecting: '#1E9E50', stopped: '#D98A1C', charging: '#4A7FB0', standby: '#6B7480', bad: '#C24A2A' };
-const WS_TXT = { collecting: '수집 중', stopped: '멈춤', charging: '충전 중', standby: '대기', bad: '앱 열기 필요' };
-const wsOf = (t) => (/충전/.test(t) ? 'charging' : /멈춤/.test(t) ? 'stopped' : /대기|미착용/.test(t) ? 'standby' : /앱 열기|권한/.test(t) ? 'bad' : /수집 중/.test(t) ? 'collecting' : null);
-function watchSpans() {
+// 워치 상태 띠 — events.csv 의 watch_control(«워치 제어 상태 c112f8ad 충전 중»)로 구간을 만든다. 앞말은 건너뛰고 8자리와 상태만 읽는다.
+// 2.2.0 — **워치마다 한 줄**이다(둘을 한 줄로 합치지 않는다). 상태는 넷: 수집 중 · 충전 중 · 대기 중 · 측정 불가. 교대는 따로 표시하지 않는다 — 두 줄을 보면 언제 바뀌었는지 드러난다.
+// 폰 2.2.0부터 이 줄의 시각은 워치가 제 시계로 적은 «바뀐 시각»이라, 폰과 끊긴 동안의 충전도 제 시각에 그려진다. 2.1.9까지의 말(«충전 중 · 수집 안 함» · «멈춤(워치에서)» · «앱 열기 필요»)도 같은 넷으로 읽는다(«수집 안 함»이 «수집 중»으로 읽히지 않게 쉬는 상태를 먼저 가른다)
+const WS_COL = { collecting: '#1E9E50', charging: '#4A7FB0', standby: '#8A929C', bad: '#C24A2A' };
+const WS_TXT = { collecting: '수집 중', charging: '충전 중', standby: '대기 중', bad: '측정 불가' };
+const WS_MAX = 4;
+const wsOf = (t) => (/충전/.test(t) ? 'charging' : /측정 불가|앱 열기|권한/.test(t) ? 'bad' : /대기|멈춤|미착용/.test(t) ? 'standby' : /수집 중/.test(t) ? 'collecting' : null);
+function watchLanes() {
   const evs = (state.events || []).filter((e) => e.code === 'watch_control').map((e) => { const m = String(e.text || '').match(/(?:^|\s)([0-9a-z]{8})\s+(.*)$/); return { ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00'), id: m ? m[1] : '?', st: wsOf(m ? m[2] : e.text) }; }).filter((e) => !isNaN(e.ms) && e.st).sort((p, q) => p.ms - q.ms);
-  const cur = {}, out = [], rank = ['collecting', 'stopped', 'charging', 'standby', 'bad'];
-  const pick = () => { const v = Object.values(cur); return rank.find((r) => v.includes(r)) || null; };
-  evs.forEach((e, i) => { cur[e.id] = e.st; const end = i + 1 < evs.length ? evs[i + 1].ms : Math.max(e.ms, (sig.comp && sig.comp.end) || Date.now());
-    const st = pick(), ids = Object.entries(cur).map(([k, v]) => `${k} ${WS_TXT[v]}`).join(' · ');
-    if (end > e.ms && st) { const last = out[out.length - 1]; if (last && last[2] === st && last[3] === ids && last[1] === e.ms) last[1] = end; else out.push([e.ms, end, st, ids]); } });
-  return out;
-}
-function swapEvents() {
-  return (state.events || []).filter((e) => e.code === 'watch_switch').map((e) => ({ ...e, ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00') })).filter((e) => !isNaN(e.ms));
+  const by = new Map();
+  evs.forEach((e) => { if (!by.has(e.id)) by.set(e.id, []); by.get(e.id).push(e); });
+  // 그 워치의 다음 기록까지 그 상태다. 마지막 기록은 보는 구간 끝까지 이어 그린다. 첫 기록 앞은 빈 칸(기록 없음)이다
+  const lanes = [...by.entries()].map(([id, list]) => ({ id, last: list[list.length - 1].ms,
+    spans: list.map((e, i) => [e.ms, i + 1 < list.length ? list[i + 1].ms : Math.max(e.ms, (sig.comp && sig.comp.end) || Date.now()), e.st]).filter(([a, b]) => b > a) }));
+  // 워치를 바꿔 끼워 여럿이면 최근에 기록이 있는 넷만, 줄 순서는 8자리 순(보는 사람에게 흔들리지 않게)
+  return lanes.sort((p, q) => q.last - p.last).slice(0, WS_MAX).sort((p, q) => (p.id < q.id ? -1 : p.id > q.id ? 1 : 0));
 }
 function alarmSpans() {
   const evs = (state.events || []).map((e) => ({ code: e.code, ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00') })).filter((e) => !isNaN(e.ms)).sort((p, q) => p.ms - q.ms);
@@ -1005,7 +1007,7 @@ function softRefresh() {
   if (!sig.files.length) { setTracker(sig.tag, null); return; }
   sig.T0 = sig.files[0].t0; sig.T1 = Math.max(...sig.files.map((f) => f.t1));
   sig.files.forEach((f) => { if (old.get(f.name) !== f.rows) { sig.cache.delete(f.name); sig.failed.delete(f.name); sig.sum.delete(f.name); } });
-  sig.alarms = alarmSpans(); sig.wstate = watchSpans(); sig.swaps = swapEvents();
+  sig.alarms = alarmSpans(); sig.wlanes = watchLanes();
   renderSigKpi();
   seek(sig.view.t);
 }
@@ -1021,7 +1023,7 @@ function setTracker(tag, t) {
   sig.scanId++;
   if (!sameTag) { sig.sum.clear(); sig.cols = null; sig.chans = []; sig.header = null; sig.view.len = sig.rate >= 10 ? 30 : sig.rate >= 1 ? 1800 : 1800; }
   sig.failed.clear();
-  sig.alarms = alarmSpans(); sig.wstate = watchSpans(); sig.swaps = swapEvents();
+  sig.alarms = alarmSpans(); sig.wlanes = watchLanes();
   sig.issues = (state.events || []).filter((e) => ['bad', 'warn'].includes(evClass(e.code, e.text)) && e.code !== 'watch_lost' && e.code !== 'watch_switch').map((e) => ({ ...e, ms: Date.parse(String(e.kst).replace(' ', 'T') + '+09:00') })).filter((e) => !isNaN(e.ms));
   renderSignalShell();
   seek(t ?? sig.T1 - sig.view.len * 1000);
@@ -1125,7 +1127,7 @@ function renderSignalShell() {
       <div class="win-stat" id="sigStat"></div>
       <div id="sigChans"><div class="empty mon-empty">파일을 읽는 중…</div></div>
       <div class="readout" id="sigRead">그래프를 끌면 시간이 이어서 움직입니다 · 올리면 그 샘플 값과 아래 원본 줄이 표시됩니다 <span id="sigStatus"></span></div>
-      <div class="legend"><span><i class="sw" style="background:${chanColor('green')}"></i>측정 값</span><span><i class="sw" style="background:var(--mon-bad)"></i>센서 상태 −1</span><span><i class="sw" style="background:#FF4747"></i>누락 구간(25 Hz 1초 · 1 Hz 2.5초 넘게)</span><span><i class="sw" style="background:#4A7FB0"></i>워치 충전 중</span><span><i class="sw" style="background:#6B7480"></i>대기</span><span><i class="sw" style="background:#D98A1C"></i>멈춤</span><span><i class="sw" style="background:#E6EDF3;transform:rotate(45deg);border-radius:1px"></i>교체</span><span><i class="sw" style="background:var(--mon-alarm)"></i>끊긴 구간(워치-폰)</span><span><i class="sw" style="background:transparent;border-color:var(--mon-win)"></i>지금 보는 창</span></div>
+      <div class="legend"><span><i class="sw" style="background:${chanColor('green')}"></i>측정 값</span><span><i class="sw" style="background:var(--mon-bad)"></i>센서 상태 −1</span><span><i class="sw" style="background:#FF4747"></i>누락 구간(25 Hz 1초 · 1 Hz 2.5초 넘게)</span><span><i class="sw" style="background:${WS_COL.collecting}"></i>워치 수집 중</span><span><i class="sw" style="background:${WS_COL.charging}"></i>충전 중</span><span><i class="sw" style="background:${WS_COL.standby}"></i>대기 중</span><span><i class="sw" style="background:${WS_COL.bad}"></i>측정 불가</span><span><i class="sw" style="background:var(--mon-alarm)"></i>끊긴 구간(워치-폰)</span><span><i class="sw" style="background:transparent;border-color:var(--mon-win)"></i>지금 보는 창</span></div>
     </div>
     <h3 class="sub-h raw-h">원본 값</h3>
     <div class="tw rawtw" id="rawBox"><table class="raw"><thead id="rawHead"></thead><tbody id="sigRows"></tbody></table></div>`;
@@ -1222,8 +1224,7 @@ function ovTip(t, y) {
   const f = sig.files.find((q) => t >= q.t0 && t <= q.t1);
   const parts = [`${kstDate(t).slice(5)} ${kstFull(t).slice(0, 8)}`];
   if (f) parts.push(`${f.name.replace(/\.ndjson$/, '')} · 완전성 ${f.fill === null ? '—' : f.fill.toFixed(1) + '%'}`);
-  const wsp = (sig.wstate || []).find(([a, b]) => t >= a && t < b); if (wsp) parts.push(`워치 상태 ${wsp[3]}`);
-  (sig.swaps || []).filter((e) => Math.abs(e.ms - t) < (ovRange()[1] - ovRange()[0]) / 150).forEach((e) => parts.push(`${String(e.kst).slice(11, 19)} 교체 · ${e.text}`));
+  const wsp = (sig.wlanes || []).map((l) => { const s = l.spans.find(([a, b]) => t >= a && t < b); return `${l.id} ${s ? WS_TXT[s[2]] : '기록 없음'}`; }); if (wsp.length) parts.push(`워치 상태 ${wsp.join(' · ')}`);
   if (al) parts.push(`끊긴 구간(워치-폰) ${kstFull(al[0]).slice(0, 8)}–${kstFull(al[1]).slice(0, 8)} · ${Math.round((al[1] - al[0]) / 1000)}초 — 누르면 그 시작으로`);
   const tol = (ovRange()[1] - ovRange()[0]) / 300, L = gapLanes(t - tol, t + tol);
   L.gaps.forEach(([a, b]) => parts.push(`누락 ${kstFull(a).slice(0, 8)}–${kstFull(b).slice(0, 8)} · ${((b - a) / 1000).toFixed(1)}초`));
@@ -1244,7 +1245,9 @@ function drawOverview() {
   const ov = $('sigOv'), O = canvasSetup(ov), x = O.x, w = O.w, h = O.h;
   if (w < 20) return;
   const [T0, T1] = ovRange(), X = (t) => ((t - T0) / (T1 - T0)) * w, SP = T1 - T0;
-  const BAR_T = 16, BAR_H = h - 16 - 88, WS_Y = h - 70, AL_Y = h - 46, IS_Y = h - 12;
+  // 워치 상태는 워치마다 한 줄 — 줄 수만큼 막대 자리를 조금 내준다(한 줄일 때는 2.1.9와 같은 자리다)
+  const WL = sig.wlanes || [], WS_N = Math.max(1, WL.length), WS_LH = WS_N > 1 ? 8 : 10, WS_H = WS_N * WS_LH + (WS_N - 1) * 2;
+  const BAR_T = 16, BAR_H = h - 16 - 78 - WS_H, WS_Y = h - 60 - WS_H, AL_Y = h - 46, IS_Y = h - 12;
   document.querySelectorAll('#signal [data-ov]').forEach((b) => b.classList.toggle('on', +b.dataset.ov === sig.ovSpan));
   x.fillStyle = cssv('--mon-bg'); x.fillRect(0, 0, w, h);
   x.fillStyle = cssv('--mon-grid2'); x.fillRect(0, BAR_T, w, BAR_H);
@@ -1268,11 +1271,12 @@ function drawOverview() {
     x.fillStyle = sig.failed.has(f.name) ? '#3A434C' : fill >= 97 ? '#1E9E50' : fill >= 90 ? '#B59A12' : '#C24A2A';
     x.fillRect(x0 + 0.5, BAR_T + BAR_H - hh, x1 - x0 - 1, hh);
   });
-  // 워치 상태 — 워치가 알린 수집 중 · 충전 중 · 대기 · 멈춤 (폰 2.1.9부터 events.csv에)
-  x.fillStyle = cssv('--mon-dim'); x.fillText('워치 상태(충전 중 · 대기 · 멈춤 · 교체)', 2, WS_Y - 4);
-  x.fillStyle = cssv('--mon-grid2'); x.fillRect(0, WS_Y, w, 10);
-  (sig.wstate || []).forEach(([a, b, st]) => { if (st === 'collecting' || !(b > T0 && a < T1)) return; x.fillStyle = WS_COL[st]; x.fillRect(X(Math.max(a, T0)), WS_Y, Math.max(2, X(Math.min(b, T1)) - X(Math.max(a, T0))), 10); });
-  (sig.swaps || []).forEach((e) => { if (e.ms < T0 || e.ms > T1) return; const px = X(e.ms); x.fillStyle = '#E6EDF3'; x.strokeStyle = '#000'; x.lineWidth = 1; x.beginPath(); x.moveTo(px, WS_Y - 1); x.lineTo(px + 4, WS_Y + 5); x.lineTo(px, WS_Y + 11); x.lineTo(px - 4, WS_Y + 5); x.closePath(); x.fill(); x.stroke(); });
+  // 워치 상태 — 워치마다 한 줄. 수집 중(초록) · 충전 중(파랑) · 대기 중(회색) · 측정 불가(빨강), 기록이 없는 곳은 빈 칸
+  // 줄 이름 — 좁은 화면(폰)에서 번호가 다 들어가지 않으면 몇 대인지만 적는다(번호는 띠를 누르면 나온다)
+  const wsName = '워치 상태' + (WL.length ? ' — 위에서부터 ' + WL.map((l) => l.id).join(' · ') : '');
+  x.fillStyle = cssv('--mon-dim'); x.fillText(x.measureText(wsName).width <= w - 4 ? wsName : `워치 상태 — 워치 ${WL.length}대`, 2, WS_Y - 4);
+  for (let i = 0; i < WS_N; i++) { x.fillStyle = cssv('--mon-grid2'); x.fillRect(0, WS_Y + i * (WS_LH + 2), w, WS_LH); }
+  WL.forEach((l, i) => l.spans.forEach(([a, b, st]) => { if (!(b > T0 && a < T1)) return; x.fillStyle = WS_COL[st]; x.fillRect(X(Math.max(a, T0)), WS_Y + i * (WS_LH + 2), Math.max(2, X(Math.min(b, T1)) - X(Math.max(a, T0))), WS_LH); }));
   // 끊긴 구간(워치-폰) — 넓으면 길이를 적음
   x.fillStyle = cssv('--mon-dim'); x.fillText('끊긴 구간(워치-폰)', 2, AL_Y - 4);
   x.fillStyle = cssv('--mon-grid2'); x.fillRect(0, AL_Y, w, 14);
@@ -1470,8 +1474,9 @@ const demo = (() => {
         ev.push({ kst: `${date} ${pad(h)}:${pad(m + 1 + Math.floor(rnd() * 3))}:38`, code: 'watch_back', text: '워치 상태 받는 중' }); }
       if (h === 3) ev.push({ kst: `${date} 03:12:10`, code: 'relay_restart', text: '중계 다시 켬 · 메모리 정리로 꺼짐' });
       if (h === 0) ev.push({ kst: `${date} 00:00:20`, code: 'watch_control', text: 'd3m0a1b2 수집 중' }, { kst: `${date} 00:00:20`, code: 'watch_control', text: 'd3m0e5f6 충전 중' });
-      if (h === 9) ev.push({ kst: `${date} 09:40:02`, code: 'watch_control', text: 'd3m0a1b2 충전 중' }, { kst: `${date} 09:41:30`, code: 'watch_control', text: 'd3m0e5f6 대기' }, { kst: `${date} 09:41:55`, code: 'watch_switch', text: '워치 교대 d3m0a1b2 → d3m0e5f6' }, { kst: `${date} 09:42:10`, code: 'watch_control', text: 'd3m0e5f6 수집 중' });
-      if (h === 13) ev.push({ kst: `${date} 13:10:00`, code: 'watch_control', text: 'd3m0e5f6 멈춤' }, { kst: `${date} 13:25:00`, code: 'watch_control', text: 'd3m0e5f6 수집 중' });
+      if (h === 9) ev.push({ kst: `${date} 09:40:02`, code: 'watch_control', text: 'd3m0a1b2 충전 중' }, { kst: `${date} 09:41:30`, code: 'watch_control', text: 'd3m0e5f6 대기 중' }, { kst: `${date} 09:42:10`, code: 'watch_control', text: 'd3m0e5f6 수집 중' });
+      if (h === 13) ev.push({ kst: `${date} 13:10:00`, code: 'watch_control', text: 'd3m0e5f6 대기 중 · 워치에서 정지' }, { kst: `${date} 13:25:00`, code: 'watch_control', text: 'd3m0e5f6 수집 중' });
+      if (h === 17) ev.push({ kst: `${date} 17:20:00`, code: 'watch_control', text: 'd3m0e5f6 충전 중' }, { kst: `${date} 17:21:40`, code: 'watch_control', text: 'd3m0a1b2 대기 중' }, { kst: `${date} 17:22:10`, code: 'watch_control', text: 'd3m0a1b2 측정 불가 · 앱 열기 필요' }, { kst: `${date} 17:26:00`, code: 'watch_control', text: 'd3m0a1b2 수집 중' });
     });
     return ev.sort((a, b) => a.kst.localeCompare(b.kst));
   };
@@ -1500,11 +1505,11 @@ const demo = (() => {
       phones.forEach((p) => { p._dir = p.phone_id.slice(0, 8); p.watch_control = p.subject_id ? { id: p.watch_device_id, state: 'collecting', at: p.at } : { id: 'd3m0e5f6', state: 'standby', at: p.at }; });
       if (!state.phoneDirs) state.phoneDirs = new Map(phones.map((p) => [p._dir, { folderId: 'pf_' + p._dir, files: {} }]));
       phones[2].watch_control = { id: 'd3m0e5f6', state: 'charging', at: phones[2].at };
-      phones[0].watches = [{ id: 'd3m0a1b2', state: 'collecting', state_at: phones[0].at, last_sample_at: phones[0].at, connected: true, line: '받는 중 · 14초 전 · d3m0a1b2', tone: 'ok' }, { id: 'd3m0e5f6', state: 'charging', state_at: phones[0].at - 30 * 60e3, connected: true, line: '충전 중 · 수집 안 함 · d3m0e5f6', tone: 'wait' }];
+      phones[0].watches = [{ id: 'd3m0a1b2', state: 'collecting', state_at: phones[0].at, last_sample_at: phones[0].at, connected: true, line: '수집 중 · 14초 전 · d3m0a1b2', tone: 'ok' }, { id: 'd3m0e5f6', state: 'charging', state_at: phones[0].at - 30 * 60e3, connected: true, line: '충전 중 · d3m0e5f6', tone: 'charge' }];
       phones[0].home = { subject: { title: 'DEMO-001', note: '입원 3일째', goal: '수집 61 / 100시간', progress: 0.61, missing: false },
-        lines: [{ label: '워치', text: '받는 중 · 14초 전 · d3m0a1b2', tone: 'ok' }, { label: '워치', text: '충전 중 · 수집 안 함 · d3m0e5f6', tone: 'wait' }, { label: '폰 저장', text: '오늘 812,400행 · 남은 공간 약 40일', tone: 'ok' }, { label: '드라이브', text: '올림 · 6분 전 · 밀린 것 0 (gachondac…)', tone: 'ok' }],
+        lines: [{ label: '워치', text: '수집 중 · 14초 전 · d3m0a1b2', tone: 'ok' }, { label: '워치', text: '충전 중 · d3m0e5f6', tone: 'charge' }, { label: '폰 저장', text: '오늘 812,400행 · 남은 공간 약 40일', tone: 'ok' }, { label: '드라이브', text: '올림 · 6분 전 · 밀린 것 0 (gachondac…)', tone: 'ok' }],
         remote_note: '원격 · 마지막 명령 09:12 시작 DEMO-001' };
-      phones[2].home = { subject: { title: '연구번호 없음', missing: true }, lines: [{ label: '워치', text: '충전 중 · 수집 안 함 · d3m0e5f6', tone: 'wait' }, { label: '폰 저장', text: '오늘 0행 · 남은 공간 약 41일', tone: 'ok' }, { label: '드라이브', text: '올림 · 9분 전 · 밀린 것 0 (gachondac…)', tone: 'ok' }], remote_note: '' };
+      phones[2].home = { subject: { title: '연구번호 없음', missing: true }, lines: [{ label: '워치', text: '충전 중 · d3m0e5f6', tone: 'charge' }, { label: '폰 저장', text: '오늘 0행 · 남은 공간 약 41일', tone: 'ok' }, { label: '드라이브', text: '올림 · 9분 전 · 밀린 것 0 (gachondac…)', tone: 'ok' }], remote_note: '' };
       return { phones, subjects };
     },
     // 예시 — 보낸 명령을 몇 초 뒤 «폰이 반영한» 것처럼
